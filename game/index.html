@@ -1,0 +1,40 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Starlight Survey — a space exploration game</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #05070f;
+            color: #9ab;
+            font-family: monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background: #020308;
+            box-shadow: 0 0 30px rgba(0, 150, 255, 0.15);
+            border: 1px solid #1a2639;
+        }
+        footer {
+            margin-top: 10px;
+            font-size: 12px;
+            letter-spacing: 0.5px;
+            color: #678;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game" width="1280" height="720"></canvas>
+    <footer>WASD/arrows thrust &middot; click nav target &middot; E scan &middot; F harvest &middot; T/Y trade &amp; repair at Haven Ring &middot; P pause &middot; M mute &middot; R restart</footer>
+    <script type="module" src="./src/main.js"></script>
+</body>
+</html>

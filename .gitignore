@@ -1,0 +1,12 @@
+# Bukan bagian repo — hanya kerja lokal fase 1
+kit/
+out/
+out1/
+out2/
+prompt-*.txt
+gemini-call-*.txt
+gemini-call-*.err
+cdp-shot.mjs
+cdp-play.mjs
+serve.log
+BUILD.md
