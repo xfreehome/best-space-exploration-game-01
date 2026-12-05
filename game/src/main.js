@@ -1,162 +1,110 @@
+// STARLIGHT SURVEY — browser wiring.
+//
+// The page's job: run the simulation at a fixed 60 Hz, draw every frame,
+// and turn state changes into sounds. In shot mode (?shot=...&seed=...) it
+// instead stages one screenshot scene and draws it once, for the dossier.
 
-import { CANVAS_W, CANVAS_H } from './config.js';
-import { createWorld, stepWorld } from './world.js';
-import { computeCamera, renderGame } from './render.js';
-import { createInput, readGameInput } from './input.js';
+import { createWorld, stepWorld, dockedAtStation } from './world.js';
+import { drawGame, cameraFor } from './render.js';
+import { createInput, attachInput, pollInput } from './input.js';
 import { createAudio } from './audio.js';
+import { stageShot } from './shots.js';
+import { CANVAS, WORLD } from './config.js';
 
-window.addEventListener('DOMContentLoaded', async () => {
-    const canvas = document.getElementById('game');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const DT = 1 / 60;
 
-    // Parse URL parameters for seed and screenshot staging
-    const params = new URLSearchParams(window.location.search);
-    const seedParam = parseInt(params.get('seed'), 10);
-    const seed = isNaN(seedParam) ? 1 : seedParam;
-    const shotName = params.get('shot');
+const params = new URLSearchParams(window.location.search);
+const shotName = params.get('shot');
 
-    const audio = createAudio();
-    const input = createInput(canvas);
-    input.attach();
+if (shotName) {
+  // Screenshot mode: one staged frame, no loop, no input.
+  const seedRaw = Number(params.get('seed') || '1');
+  const seed = Number.isFinite(seedRaw) ? seedRaw : 1;
+  const staged = stageShot(shotName, seed);
+  drawGame(ctx, staged);
+  document.title = `STARLIGHT SURVEY — ${shotName}`;
+} else {
+  startGame();
+}
 
-    // Ensure audio context on user interaction
-    const unlockAudio = () => {
-        audio.ensure();
-        window.removeEventListener('keydown', unlockAudio);
-        window.removeEventListener('click', unlockAudio);
-    };
-    window.addEventListener('keydown', unlockAudio);
-    window.addEventListener('click', unlockAudio);
+function startGame() {
+  const world = createWorld(1);
+  const input = createInput();
+  const audio = createAudio();
 
-    // Screenshot mode ?shot=...
-    if (shotName) {
-        try {
-            const { stageShot } = await import('./shots.js');
-            const state = stageShot(shotName, seed);
-            window.__starlight = { state };
+  // A read-only handle so a live browser (or a play-test) can inspect the
+  // running world without touching it.
+  window.__starlight = { get state() { return world; } };
 
-            let visualTime = 0;
-            const shotLoop = (now) => {
-                visualTime = now * 0.001;
-                ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-                const camera = computeCamera(state);
-                const view = {
-                    thrusting: false,
-                    time: visualTime,
-                    camera,
-                    bestTimeMs: null
-                };
-                renderGame(ctx, state, view);
-                requestAnimationFrame(shotLoop);
-            };
-            requestAnimationFrame(shotLoop);
-            return;
-        } catch (e) {
-            console.error('Failed to stage shot:', e);
-        }
+  // A click on the canvas is a sector point: undo the display scaling and
+  // the camera offset. The camera follows the same rule as the renderer.
+  const toWorld = (cx, cy) => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = CANVAS.w / rect.width;
+    const sy = CANVAS.h / rect.height;
+    const cam = cameraFor(world);
+    return { x: cam.x + cx * sx, y: cam.y + cy * sy };
+  };
+  attachInput(input, canvas, toWorld);
+
+  // What the previous frame looked like, so a change can ring a sound.
+  let prev = { surveyed: 0, hull: 100, minerals: 0, screen: 'title' };
+  let last = performance.now();
+  let acc = 0;
+
+  function frame(now) {
+    const elapsed = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    acc += elapsed;
+    let steps = 0;
+    let burning = false;
+    while (acc >= DT && steps < 5) {
+      const snap = pollInput(input);
+      // Clicking while a nav target is set clears it instead of moving it.
+      if (snap.clickTarget && world.navTarget) {
+        snap.clickTarget = null;
+        snap.clearNav = true;
+      }
+      if (snap.mutePressed) audio.toggleMute();
+      if (snap.clickTarget || snap.clearNav) audio.click();
+      burning =
+        snap.up || snap.down || snap.left || snap.right || world.navTarget !== null;
+      stepWorld(world, snap, DT);
+      ringChanges(snap);
+      acc -= DT;
+      steps += 1;
     }
+    drawGame(ctx, world, { thrust: burning, muted: audio.muted });
+    requestAnimationFrame(frame);
+  }
 
-    // Live Game Mode
-    const state = createWorld(seed);
-    window.__starlight = { state };
-
-    let pendingStart = false;
-    let visualTime = 0;
-    let lastTime = performance.now();
-    let wasMuted = audio.muted;
-
-    // Canvas click handling for title screen or nav target
-    canvas.addEventListener('click', () => {
-        audio.ensure();
-        if (state.screen === 'title') {
-            pendingStart = true;
-        }
-    });
-
-    // Auto-pause on window blur if playing
-    window.addEventListener('blur', () => {
-        if (state.screen === 'play') {
-            state.paused = true;
-        }
-    });
-
-    const bestStorageKey = 'starlight-survey-best-ms';
-    let prevScreen = state.screen;
-
-    const gameLoop = (now) => {
-        const dtReal = (now - lastTime) * 0.001;
-        lastTime = now;
-        const dt = Math.min(Math.max(dtReal, 0), 0.05);
-        visualTime += dt;
-
-        // Read standard game input
-        const camera = computeCamera(state);
-        const gameInput = readGameInput(input, camera);
-
-        // Inject pending start trigger if title screen clicked
-        if (pendingStart) {
-            gameInput.startPressed = true;
-            pendingStart = false;
-        }
-
-        // Mute key toggle (KeyM)
-        const isMutedNow = input.keys && input.keys.has('KeyM');
-        if (isMutedNow && !wasMuted) {
-            audio.toggleMuted();
-            wasMuted = true;
-        } else if (!isMutedNow) {
-            wasMuted = false;
-        }
-
-        // Step simulation
-        stepWorld(state, gameInput, dt);
-
-        // Handle audio triggers from events
-        if (state.events && state.events.length > 0) {
-            for (const ev of state.events) {
-                audio.playEvent(ev);
-            }
-        }
-
-        // Check victory best time tracking
-        let bestTimeMs = null;
-        try {
-            const stored = localStorage.getItem(bestStorageKey);
-            if (stored !== null) bestTimeMs = parseInt(stored, 10);
-        } catch (e) {
-            // ignore storage errors
-        }
-
-        if (state.screen === 'victory' && prevScreen !== 'victory') {
-            const currentRunTime = state.time * 1000;
-            if (bestTimeMs === null || currentRunTime < bestTimeMs) {
-                bestTimeMs = currentRunTime;
-                try {
-                    localStorage.setItem(bestStorageKey, bestTimeMs.toString());
-                } catch (e) {
-                    // ignore storage errors
-                }
-            }
-        }
-        prevScreen = state.screen;
-
-        // Render pass
-        ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-        const currentCamera = computeCamera(state);
-        const thrusting = gameInput.up || gameInput.down || gameInput.left || gameInput.right || state.navTarget !== null;
-        
-        const view = {
-            thrusting,
-            time: visualTime,
-            camera: currentCamera,
-            bestTimeMs
-        };
-
-        renderGame(ctx, state, view);
-
-        requestAnimationFrame(gameLoop);
+  // Compare the world with the previous frame and play one sound per
+  // change: a scan, a harvest or trade, an impact, a mission ending.
+  function ringChanges(snap) {
+    if (world.screen === 'title') {
+      prev = { surveyed: 0, hull: 100, minerals: 0, screen: 'title' };
+      return;
+    }
+    if (world.surveyedCount > prev.surveyed) {
+      audio.scan();
+    } else if (world.minerals > prev.minerals) {
+      if (dockedAtStation(world)) audio.trade();
+      else audio.harvest();
+    }
+    if (world.hull < prev.hull) audio.hit();
+    if (world.screen !== prev.screen) {
+      if (world.screen === 'victory') audio.victory();
+      if (world.screen === 'stranded') audio.stranded();
+    }
+    prev = {
+      surveyed: world.surveyedCount,
+      hull: world.hull,
+      minerals: world.minerals,
+      screen: world.screen,
     };
+  }
 
-    requestAnimationFrame(gameLoop);
-});
+  requestAnimationFrame(frame);
+}

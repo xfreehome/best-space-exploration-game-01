@@ -1,136 +1,104 @@
+// STARLIGHT SURVEY — keyboard and mouse.
+//
+// The input layer owns the listeners and nothing else: it turns key presses
+// and clicks into one plain snapshot per frame, in exactly the shape the
+// simulation's stepWorld consumes. Edge-triggered actions (scan, trade, ...)
+// are raised once per press and cleared when the frame's snapshot is taken,
+// so holding a key never repeats them.
 
-export function createInput(canvas) {
-  const keys = new Set();
-  const prevKeys = new Set();
-  const mouse = {
-    x: 0,
-    y: 0,
-    clicked: null,
-    pressed: false,
-    prevPressed: false
-  };
-
-  function onKeyDown(e) {
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-      e.preventDefault();
-    }
-    keys.add(e.code);
-  }
-
-  function onKeyUp(e) {
-    keys.add(e.code); // ensures edge triggers can register if needed, but standard removal:
-    keys.delete(e.code);
-  }
-
-  function onMouseMove(e) {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    mouse.x = (e.clientX - rect.left) * scaleX;
-    mouse.y = (e.clientY - rect.top) * scaleY;
-  }
-
-  function onMouseDown(e) {
-    onMouseMove(e);
-    if (e.button === 0) {
-      mouse.pressed = true;
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
-      const cx = (e.clientX - rect.left) * scaleX;
-      const cy = (e.clientY - rect.top) * scaleY;
-      mouse.clicked = { x: cx, y: cy };
-    }
-  }
-
-  function onMouseUp(e) {
-    if (e.button === 0) {
-      mouse.pressed = false;
-    }
-  }
-
-  function attach() {
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    canvas.addEventListener('mousemove', onMouseMove);
-    canvas.addEventListener('mousedown', onMouseDown);
-    canvas.addEventListener('mouseup', onMouseUp);
-  }
-
-  function detach() {
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('keyup', onKeyUp);
-    canvas.removeEventListener('mousemove', onMouseMove);
-    canvas.removeEventListener('mousedown', onMouseDown);
-    canvas.removeEventListener('mouseup', onMouseUp);
-  }
-
+export function createInput() {
   return {
-    keys,
-    prevKeys,
-    mouse,
-    consumeClick() {
-      const c = mouse.clicked;
-      mouse.clicked = null;
-      return c;
+    held: { up: false, down: false, left: false, right: false },
+    pressed: {
+      scan: false,
+      harvest: false,
+      trade: false,
+      repair: false,
+      restart: false,
+      pause: false,
+      start: false,
+      mute: false,
     },
-    isDown(code) {
-      return keys.has(code);
-    },
-    attach,
-    detach
+    // The latest click's world position, or null when there was none.
+    click: null,
   };
 }
 
-export function readGameInput(input, camera) {
-  const isDown = (code) => input.keys.has(code);
-  const wasDown = (code) => input.prevKeys.has(code);
-  const isPressed = (code) => isDown(code) && !wasDown(code);
+const KEYMAP = {
+  KeyW: 'up',
+  ArrowUp: 'up',
+  KeyS: 'down',
+  ArrowDown: 'down',
+  KeyA: 'left',
+  ArrowLeft: 'left',
+  KeyD: 'right',
+  ArrowRight: 'right',
+};
 
-  const up = isDown('KeyW') || isDown('ArrowUp');
-  const down = isDown('KeyS') || isDown('ArrowDown');
-  const left = isDown('KeyA') || isDown('ArrowLeft');
-  const right = isDown('KeyD') || isDown('ArrowRight');
+const PRESSMAP = {
+  KeyE: 'scan',
+  KeyF: 'harvest',
+  KeyT: 'trade',
+  KeyY: 'repair',
+  KeyR: 'restart',
+  KeyP: 'pause',
+  Enter: 'start',
+  KeyM: 'mute',
+};
 
-  const scanPressed = isPressed('KeyE');
-  const harvestPressed = isPressed('KeyF');
-  const tradePressed = isPressed('KeyT');
-  const repairPressed = isPressed('KeyY');
-  const restartPressed = isPressed('KeyR');
-  const pausePressed = isPressed('KeyP');
-  const startPressed = isPressed('Enter') || isPressed('Space');
+// Wire the listeners. `toWorld(clientX, clientY)` converts a click on the
+// canvas into sector coordinates; the game loop supplies it, because only
+// the renderer knows the camera.
+export function attachInput(state, canvas, toWorld) {
+  window.addEventListener('keydown', (ev) => {
+    const dir = KEYMAP[ev.code];
+    if (dir) {
+      state.held[dir] = true;
+      ev.preventDefault();
+      return;
+    }
+    const action = PRESSMAP[ev.code];
+    if (action && !ev.repeat) {
+      state.pressed[action] = true;
+      ev.preventDefault();
+    }
+  });
+  window.addEventListener('keyup', (ev) => {
+    const dir = KEYMAP[ev.code];
+    if (dir) state.held[dir] = false;
+  });
+  canvas.addEventListener('mousedown', (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const cx = ev.clientX - rect.left;
+    const cy = ev.clientY - rect.top;
+    state.click = toWorld(cx, cy);
+  });
+  // Losing the window must not leave a thrust key stuck on.
+  window.addEventListener('blur', () => {
+    for (const k of Object.keys(state.held)) state.held[k] = false;
+  });
+}
 
-  // Handle click to set nav target in world coordinates
-  let clickTarget = null;
-  let clearNav = false;
-  const rawClick = input.consumeClick();
-
-  if (rawClick) {
-    // Convert canvas click to world coords using camera offset
-    const worldX = rawClick.x + camera.x;
-    const worldY = rawClick.y + camera.y;
-    clickTarget = { x: worldX, y: worldY };
-  }
-
-  // Update prevKeys for edge triggering next frame
-  input.prevKeys.clear();
-  for (const k of input.keys) {
-    input.prevKeys.add(k);
-  }
-
-  return {
-    up,
-    down,
-    left,
-    right,
-    scanPressed,
-    harvestPressed,
-    tradePressed,
-    repairPressed,
-    restartPressed,
-    pausePressed,
-    startPressed,
-    clickTarget,
-    clearNav
+// Take this frame's snapshot and clear everything edge-triggered, so the
+// next frame starts clean.
+export function pollInput(state) {
+  const snap = {
+    up: state.held.up,
+    down: state.held.down,
+    left: state.held.left,
+    right: state.held.right,
+    scanPressed: state.pressed.scan,
+    harvestPressed: state.pressed.harvest,
+    tradePressed: state.pressed.trade,
+    repairPressed: state.pressed.repair,
+    restartPressed: state.pressed.restart,
+    pausePressed: state.pressed.pause,
+    startPressed: state.pressed.start,
+    mutePressed: state.pressed.mute,
+    clickTarget: state.click,
+    clearNav: false,
   };
+  for (const k of Object.keys(state.pressed)) state.pressed[k] = false;
+  state.click = null;
+  return snap;
 }

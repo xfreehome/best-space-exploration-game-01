@@ -1,29 +1,28 @@
+// Seeded randomness for STARLIGHT SURVEY.
+//
+// The whole sector — stars, asteroids, and any later die roll — comes from
+// one seeded generator, so the same seed always builds the same sector and
+// the same inputs always play out the same way. That is what makes the
+// logic tests deterministic and the screenshots reproducible.
 
+// mulberry32: a small, fast seeded PRNG with a uniform [0, 1) output.
 export function mulberry32(seed) {
-  let t = seed >>> 0;
+  let a = seed >>> 0;
   return function () {
-    t += 0x6d2b79f5;
-    let r = Math.imul(t ^ (t >>> 15), t | 1);
-    r ^= r + Math.imul(r ^ (r >>> 7), r | 61);
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-export function hashSeed(str) {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash) || 12345;
-}
-
-export function pick(rng, arr) {
-  if (!arr || arr.length === 0) return null;
-  const idx = Math.floor(rng() * arr.length);
-  return arr[idx];
-}
-
+// A uniform number in [min, max).
 export function range(rng, min, max) {
   return min + rng() * (max - min);
+}
+
+// One element of an array, picked uniformly.
+export function pick(rng, arr) {
+  return arr[Math.floor(rng() * arr.length)];
 }

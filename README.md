@@ -57,7 +57,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ## Tests
 
 ```sh
-node test/test.mjs   # 12 tests, all logic, no browser needed
+node test/test.mjs   # 19 tests, all logic, no browser needed
 ```
 
 MIT licensed. All names, art, sounds and text are original.
